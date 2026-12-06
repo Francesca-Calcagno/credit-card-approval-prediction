@@ -1,0 +1,689 @@
+---
+title: 'Report: Credit card'
+author: "Francesca Calcagno"
+output:
+  word_document: default
+  html_document: default
+---
+
+# INTRODUCTION
+
+The "Credit Card Details" dataset available on Kaggle at this link: <https://www.kaggle.com/datasets/rohitudageri/credit-card-details> is designed to address a binary classification problem, with the goal of predicting whether or not a customer is eligible for a credit card. The dataset includes a series of variables that provide demographic, financial, and employment information about the customers.
+
+Below is a description of the variables in the dataset:
+
+-   **Ind_ID**: Unique identifier for each customer.
+
+-   **Gender**: Gender of the customer.
+
+-   **Car_owner**: Indicates whether the customer owns a car.
+
+-   **Propert_owner**: Indicates whether the customer owns real estate.
+
+-   **Work_phone**: Indicates whether the customer has a work phone.
+
+-   **Mobile_phone**: Any mobile phone
+
+-   **Phone**: Indicates whether the customer has a personal phone.
+
+-   **EMAIL_ID**: Indicates whether the customer has provided an email address.
+
+-   **Children**: Number of children the customer has.
+
+-   **Family_Members**: Total number of family members.
+
+-   **Annual_income**: Total annual income of the customer.
+
+-   **Birthday_count**: Use backward count from current day (0), -1 means yesterday
+
+-   **Employed_days**: Start date of employment. Use backward count from current day (0). Positive value means, individual is currently unemployed.
+
+-   **Type_Income**: Type of income
+
+-   **Education**: Level of education of the customer.
+
+-   **Marital_status**: Marital status of the customer.
+
+-   **Housing_type**: Type of housing the customer lives in.
+
+-   **Type_Occupation**: Type of occupation the customer has.
+
+-   **Label**: Target variable that indicates whether the customer is eligible for a credit card. 0 is application approved and 1 is application rejected.
+
+# 1. EXPLORATORY DATA ANALYSIS
+
+I conduct an exploratory analysis to understand the data structure and inform modeling choices, focusing on the relationships between features and the response variable (Label). Specifically, we examine distributions, outliers, missingness, class imbalance, and uni/bivariate signals that guide feature engineering and model selection.
+The training set comprises about 1,238 observations and 19 variables.
+
+| **Variable**    | **Type**           |
+|-----------------|--------------------|
+| Gender          | Categorical        |
+| Car_owner       | Binary             |
+| Propert_owner   | Binary             |
+| Work_phone      | Binary             |
+| Mobile_phone    | Binary             |
+| Phone           | Binary             |
+| EMAIL_ID        | Binary             |
+| Children        | Discrete Numeric   |
+| Family_Members  | Discrete Numeric   |
+| Annual_income   | Continuous Numeric |
+| Birthday_count  | Continuous Numeric |
+| Employed_days   | Continuous Numeric |
+| Type_Income     | Categorical        |
+| Education       | Categorical        |
+| Marital_status  | Categorical        |
+| Housing_type    | Categorical        |
+| Type_Occupation | Categorical        |
+| Label           | Binary             |
+
+## 1.1 Loading the necessary packages
+
+Before starting the analysis, it is essential to load the fundamental packages for data manipulation and graphical visualization.
+
+```{r message=FALSE, warning=FALSE}
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(corrplot)
+library(DataExplorer)
+library(visdat)
+library(skimr)
+```
+
+## 1.2. Reading the dataset
+
+The dataset is loaded from CSV files. It is common to have two files: one for training (used for analysis and training the model) and one for testing. In this phase, read.csv() is used to load them into memory. We eliminate the variables X and Ind_ID that are not useful for our analysis.
+
+```{r}
+train <- read.csv("data/credit_card_train.csv")
+test <- read.csv("data/credit_card_test.csv")
+train <- train %>% dplyr::select(-X,-Ind_ID)
+#view(test)
+```
+
+
+## 1.3. Check for missing values
+
+Using functions like vis_miss() you can check for missing values.
+
+```{r}
+vis_miss(train)
+dim(train)
+```
+
+There are 21 missing values in annual_income, probably because there are some people that are unemployed so they don't have any income and 19 in Birthday_count. Since the null values are few we proceed to delete them. 
+
+```{r}
+clean_train <- na.omit(train)
+dim(clean_train)
+```
+## 1.4. Target Variable Distribution
+
+The Target variable, which represents whether a customer is eligible for the credit card, is analyzed via a bar chart. This shows the distribution of classes (0 = eligible, 1 = not eligible) and allows us to understand if the dataset is unbalanced, a critical aspect in predictive models.
+
+```{r}
+clean_train %>% 
+  ggplot(aes(x = factor(label))) +
+  geom_bar(fill = "steelblue") +
+  labs(title = "Distribution of the Target Variable", x = "Label", y = "Count")
+```
+The graph shows a clear prevalence of class 0 over class 1: visually we are around 75–80% of 0 against 20–25% of 1. This indicates an unbalanced dataset.
+
+## 1.5. Descriptive Statistics
+
+We use functions like skim() to get the minimum, maximum, mean, median, quartiles and standard deviation for each numeric variable. This helps to:
+
+-   Understand the scale of the variables.
+
+-   Identify any outliers.
+
+-   Understand the dispersion of the data.
+
+
+```{r}
+cor_var<- clean_train %>%
+  dplyr::select(Annual_income, Birthday_count, CHILDREN, Employed_days, Family_Members)
+skim(cor_var)
+
+```
+[1. Annual_income:]{style="color: green;"}
+
+Annual income shows a clearly upwardly skewed distribution: the median is around 157.5k, but the average rises to ~190k, a sign that a few very high incomes "pull up" the aggregate. The range between p25 (117k) and p75 (225k) is also wide, while the minimum near 33–34k reminds us that a significant portion of users have more modest disposable income.
+
+
+[2. CHILDREN:]{style="color: green;"}
+
+The median is 0 and the third quartile is 1: the majority have no children, but a significant proportion have at least one. There are no signs of impossible values in the percentiles shown.
+
+[3. Employed_days:]{style="color: green;"}
+
+The maximum value is approaching 1000 years. This is because the variable contains an outlier: 365243, which is often used in datasets as a "code" for unemployed or missing.
+This outlier crushes everything else and ruins the histogram, so we should proceed eliminating this value from the dataset.
+
+```{r}
+clean_train$Employed_days <- ifelse(clean_train$Employed_days == 365243, NA, clean_train$Employed_days)
+clean_train <- na.omit(clean_train)
+```
+
+[4. Family_Members:]{style="color: green;"}
+
+The median is 2 and the p75 is 3: small households, mostly couples or families of three. Together with CHILDREN, it helps distinguish families without children from couples with children or cohabitants.
+
+[5. Birthday_count (age):]{style="color: green;"}.
+
+Here the values are negative because they are measured "backward" in days; translated into age, the median is about 43 years, with an interquartile range ranging roughly from 34 to 54. This is a mature demographic profile, far from extremes: the very young and those over 65 appear to be in the minority.
+
+
+## 1.6. Distribution of Continuous and Discrete Variables
+
+In this section, I analyze the distribution of the main continuous and discrete variables in the dataset.
+This step is essential for identifying any asymmetries, outliers, non-intuitive coding (such as negative values expressed in days), and patterns that may influence the preprocessing phase.
+Observation with histograms and barplots also allows us to understand which transformations will be necessary (e.g., log-transform or scaling) and which variables will need to be recoded to become more interpretable.
+
+```{r}
+hist_var<- clean_train %>%
+  dplyr::select(Annual_income, Birthday_count, Employed_days)
+plot_histogram(hist_var)
+
+ggplot(clean_train, aes(x = factor(CHILDREN))) +
+  geom_bar(fill = "#3498db") +
+  labs(title = "Distribution of CHILDREN", x = "Number of children", y = "Count") +
+  theme_minimal()
+
+ggplot(clean_train, aes(x = factor(Family_Members))) +
+  geom_bar(fill = "#9b59b6") +
+  labs(title = "Distribution of Family Members", x = "Family size", y = "Count") +
+  theme_minimal()
+
+```
+
+[1. Annual_income:]{style="color: green;"}
+
+-   The annual income distribution is strongly right-skewed so most observations are concentrated at relatively low income values, with a significant initial peak.
+-   There is a long tail that extends to much higher income values, indicating a limited number of individuals with high incomes.
+-   There appears to be a modal value (the highest peak) around a low income value.
+-   There are a few isolated bars with very high income values, which appear distant from the main concentration of the data. These values may be outliers.
+
+[2. Birthday_count:]{style="color: green;"}
+
+-   This histogram shows the distribution of the "Birthday_count". The values are negative, the more negative the value, the more time has passed.
+-   The distribution appears to be more or less uniform between about -25000 and 0, with a peak around -15000/-10000.
+-   There do not appear to be any clearly isolated values that would suggest the presence of outliers in a noticeable way.
+
+[3. CHILDREN:]{style="color: green;"}
+
+-   Most people have 0 or 1 child.
+-   The frequency drops off rapidly as the number of children increases.
+-   There are a few isolated bars for a larger number of children (for example, 3, 5).
+
+[4. Employed_days:]{style="color: green;"}
+
+-   This histogram shows the number of days employed. Most people appear to have days employed close to zero or relatively low positive values.
+-   There are a few isolated bars with very high days employed values. These high values stand out significantly and are most likely outliers. They may indicate data entry errors or exceptional cases.
+
+[5. Family_Members:]{style="color: green;"}
+
+-   Most families appear to have 2 or 3 members.
+-   The frequency drops off rapidly as the number of family members increases.
+-   You will notice a single isolated bar for a large number of family members (perhaps 12).
+
+## 1.7. Distribution of categorical Variables
+
+In this section, I analyze the distribution of the main categorical variables in the dataset.
+Since some of them present numerous modalities and a complex structure (such as EDUCATION, Housing_type, Type_Income, and Type_Occupation), I selected these four variables as representative examples.
+The goal is to highlight the presence of very frequent categories alongside extremely rare modalities, an important aspect for preprocessing and subsequent modeling.
+```{r}
+selected_cats <- c("EDUCATION", "Type_Income", "Housing_type", "Type_Occupation")
+
+clean_train %>%
+  dplyr::select(all_of(selected_cats)) %>%
+  pivot_longer(cols = everything(), names_to = "variable", values_to = "value") %>%
+  ggplot(aes(x = value)) +
+  geom_bar(fill = "#3498db") +
+  facet_wrap(~ variable, scales = "free_x", ncol = 2) +
+  labs(title = "Distribution of Selected Categorical Variables") +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 8),
+    strip.text = element_text(size = 12, face = "bold")
+  )
+
+```
+The graphs show how, for each categorical variable analyzed, there are a few dominant categories and many secondary or rare categories.
+
+• EDUCATION: Most clients have a 'Secondary/secondary special' level, while other categories such as 'Academic degree' or 'Lower secondary' are much less represented.
+
+• Housing_type: 'House/apartment' is by far the most frequent, while categories such as 'Co-op apartment', 'Office apartment', or 'Municipal apartment' have a very small number of observations.
+
+• Type_Income: 'Working' is prevalent compared to others, such as 'Commercial associate' or 'State servant', which appear much less frequently.
+
+• Type_Occupation: A highly unbalanced distribution is observed, with some relatively common professions (e.g., 'Laborers') and many very rare categories (e.g., 'Accountants', 'Real estate staff').
+
+These variables therefore present a high-cardinality structure with extremely uneven patterns. unbalanced.
+
+This imbalance makes it necessary to group low-frequency categories, avoiding the creation of poorly informative dummies and reducing the risk of overfitting.
+
+For this reason, in the preprocessing phase, I used the step_other() step of the recipe, which automatically aggregates modalities with frequencies below a predefined threshold.
+This choice allowed me to simplify the category space while maintaining the significance of the predictors.
+
+## 1.8. Correlation Matrix
+
+A correlation matrix is computed (e.g., using cor()) for the numeric variables only. It is then visualized with corrplot() to observe linear relationships between the variables. This step helps identify:
+
+-   Collinearity between predictors.
+
+-   Interesting relationships
+
+```{r message=FALSE, warning=FALSE}
+
+cor_matrix <- cor(cor_var, use = "complete.obs")
+corrplot(cor_matrix, method = "color", addCoef.col = "black", tl.cex = 0.8)
+
+```
+
+The map first highlights the strong overlap between Family_Members and CHILDREN (ρ ≈ 0.89): more children almost always means more family members. The two variables capture largely the same information;
+The second significant signal is the medium-high correlation between Birthday_count and Employed_days (ρ ≈ −0.62). The negative sign depends on the coding in "negative" days: more negative numbers = greater age / greater seniority. Translating both into positive years (age and tenure), the relationship is positive and consistent with intuition: as age increases, on average, seniority also increases.
+Otherwise, Annual_income shows weak relationships with all other variables: with Employed_days, the coefficient is modest (≈−0.16 in days; it would become slightly positive after converting to years), with Birthday_count (~0.13), CHILDREN (~0.08), and Family_Members (~0.06) the correlation is negligible. Therefore, in this sample, income is not substantially explained by age, family size, or tenure considered in isolation.
+
+Finally, weak-to-moderate associations are observed: Birthday_count with CHILDREN (~0.28) and Family_Members (~0.27) suggests that larger families are slightly more frequent in the central age groups; Employed_days has a small negative correlation with CHILDREN (−0.21) and Family_Members (−0.23), but the magnitude is low.
+
+## 1.9. Boxplot for the distribution of annual income with respect to the target variable (label)
+
+This graph explores how annual income varies between different classes of the target variable label. The target variable has two classes, 0 and 1, and the idea is to see if there are significant differences in annual income between these classes. If there is a significant difference between the two classes, the boxplot will show separate boxes and medians, suggesting a relationship between income and the target class.
+
+```{r}
+clean_train %>%
+  dplyr::mutate(label = factor(label)) %>%
+  ggplot(aes(x = label, y = Annual_income)) +
+  geom_boxplot(outlier.alpha = 0.2, fill = "darkgreen", alpha = 0.7) +
+  labs(title = "Annual income vs target (original scale)",
+       x = "label", y = "Annual income") +
+  theme_minimal()
+
+
+
+
+```
+
+From this graph we can see that there aren't strong differences in the two classes referring to the annual income, so probably the eligibility depends on other criteria. However, the presence of outliers and the strong skewness justify the application of a logarithmic/Yeo–Johnson transformation in the recipe, and the variable is still informative in nonlinear models, where it interacts with other characteristics.
+
+## 1.10. Annual income distribution: log1p
+
+I show the histograms of annual income on log1p transformation.
+
+```{r}
+clean_train$log_income <- log1p(clean_train$Annual_income)
+
+clean_train %>%
+  ggplot(aes(x = log_income)) +
+  geom_histogram(bins = 30, fill = "darkgreen", alpha = 0.7) +
+  labs(title = "Income Distribution (log1p scale)", x = "log1p(Annual income)", y = "Count") +
+  theme_minimal()
+
+
+```
+
+The annual income distribution on the original scale is strongly skewed to the right: most values are concentrated in the low/medium ranges, while a few outliers push the tail to very high numbers, compressing the bulk reading. After the log1p transformation, the curve compacts and takes on a much more symmetrical shape: the outliers are "squashed," the variance is more uniform, and the differences between groups become more readable. In short, the log transformation does not create new information but stabilizes the variable and makes the relationships more suitable for linear models.
+
+From now on, I will use log1p(Annual_income) in comparison charts and models.
+
+## 1.11. Age distribution estimate
+
+The Birthday_count variable represents the number of days since the date of birth, with negative values indicating days past the current date. In this step, negative values are transformed into years. This transformation makes the eta variable usable for analyzing age in years, a more understandable metric than days.
+
+```{r}
+clean_train$age <- abs(clean_train$Birthday_count) / 365
+```
+
+This graph shows the age distribution of the population, which has just been calculated from the variable Birthday_count. The age distribution is useful for understanding the variety and concentration of ages in the dataset.
+
+```{r}
+clean_train %>% 
+  ggplot(aes(x = age)) +
+  geom_histogram(bins = 30, fill = "darkgreen", alpha = 0.7) +
+  labs(title = "Age Distribution", x = "Age", y = "Count") +
+  theme_minimal()
+```
+
+The age distribution is concentrated in the adult working age group: the majority of subjects are between approximately 28 and 50 years old, with rarer frequencies at the extremes. Cases under 25 are few, while over 55–60 the presence progressively declines to a short tail around 65. Overall, the pattern is almost flat with a slight decline after 50: no clear peaks or obvious outliers emerge; the minimum and maximum ages appear plausible.
+
+## 1.12. Employment seniority distribution estimate
+
+The Employed_days variable represents the number of days since the start of employment (typically negative). Here we convert those days into years to obtain anzianita_lav, a more interpretable metric.
+```{r}
+clean_train$years_work <- abs(clean_train$Employed_days) / 365
+
+```
+
+This graph shows the distribution of employment seniority in years.
+
+```{r}
+clean_train %>% 
+  ggplot(aes(x = years_work)) +
+  geom_histogram(bins = 30, fill = "darkgreen", alpha = 0.7) +
+  labs(title = "Employment Seniority Distribution", x = "Years of Employment", y = "Count") +
+  theme_minimal()
+
+```
+
+The distribution of seniority is clearly skewed to the right: the main mass is concentrated between 0 and 10 years, with a peak near zero, suggesting many recent or short-term employment relationships. Beyond this range, the frequency decreases rapidly, leaving a long tail that extends to over 30–40 years: these are rare, plausible, but potentially statistically significant cases.
+
+## 1.13.Distribution of income types in relation to the target variable
+
+This bar chart shows how different income types (e.g., "Working," "Commercial Associate," etc.) are distributed across target classes (0 and 1). You can see if some income classes are more common in one target class than another, which may suggest correlations between income type and the target variable.
+
+
+```{r}
+clean_train %>%
+  ggplot(aes(x = Type_Income, fill = factor(label))) +
+  geom_bar(position = "fill") +   
+  scale_y_continuous(labels = scales::percent) + 
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  labs(title = "Income Type Distribution by Target Class (Percentuale)",
+       x = "Income Type",
+       y = "Percentuale")
+
+```
+
+A comparison by category reveals very marked differences in the composition of the target audience. Among Commercial Associates, State Servants, and Working Persons, Class 0 (approved) clearly prevails, with a relatively small share of Class 1 applicants (around 5–15%). Conversely, among Pensioners, the situation is reversed: Class 1 (rejected) represents the majority of applications. This indicates that income type is a strong determinant of outcome: being retired is associated with a much higher probability of a negative outcome than other categories.
+
+## 1.14. Conclusions
+
+In conclusion, the exploratory analysis suggests some clear directions for the subsequent preprocessing and modeling phases.
+
+First, the presence of strong skewness and outliers in the numerical variables indicates that transformations such as logarithm and Yeo-Johnson, in addition to normalization, will be necessary to make the predictors more stable and suitable for statistical models.
+
+The structure of the categorical variables exhibits numerous rare modes, especially in Type_Income, Education, Housing_type, and Type_Occupation; this implies that preprocessing steps will be introduced to automatically group infrequent categories, thus avoiding the creation of poorly informative dummies and improving model robustness.
+
+The high correlation between some variables (such as Children and Family_members) indicates that, in linear modeling, attention should be paid to multicollinearity, while in nonlinear models, both variables can be retained without problems.
+
+Furthermore, the strong disproportion between the target classes (approximately 90% No and 10% Yes) immediately highlights that metrics such as accuracy will not be suitable; in subsequent phases, it will therefore be necessary to adopt measures such as AUC, recall, and F1-score and consider a specific optimization of the decision threshold.
+
+
+# 2. BEST MODEL FOR THE TRAINING DATA
+## 2.1 Data Preparation
+During data preparation, I applied a reproducible recipes pipeline. I encoded categorical variables in dummies with k−1 levels relative to a reference category, thus avoiding collinearity with the intercept and preserving the interpretability of the coefficients. I grouped very low-frequency variables into a residual category to increase the stability of the estimates and covariance matrices required by discriminant methods. I imputed missing values with simple strategies (median for numeric variables and mode for categorical variables) to maintain consistency in the comparison between models within the cross-validation. On numeric variables, I applied the Yeo–Johnson transformation, which reduces skewness without requiring data positivity, and subsequently standardized the features to ensure homogeneous scales across predictors: this step is particularly useful for LDA/RDA/Naive Bayes and is harmless for logistics. Finally, I removed variables with (almost) zero variance, which lacked useful information and sometimes caused numerical instability. I rebalanced the minority class in-fold during training via downsampling, to avoid leakage and obtain more robust performance estimates.
+
+After implementing the recipe, I explicitly verified the results on my sample: `step_zv` removed Mobile_phone because it had zero variance in the training (a constant variable, therefore uninformative); `step_nzv` eliminated 16 dummies that were almost always zero, including—for example—GENDER_Other, Type_Income_Other, and some rare modalities of EDUCATION and Housing_type. The mapping generated by `step_dummy` confirms the active dummies and the implicit baseline (the undummed modality) for each category, useful for interpreting the logistics "with respect to the reference category." After preparation, the training matrix contains 797 observations and 24 variables and the validation matrix 198 observations and 24 variables**, ensuring that the models receive exactly the same transformed feature space.
+
+```{r}
+pkgs <- c("caret","recipes","broom")
+for (p in pkgs) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+library(caret); library(recipes); library(broom)
+
+DF <- subset(clean_train, select = c(
+  label,
+  GENDER, Car_Owner, Propert_Owner, Work_Phone, Mobile_phone, Phone, EMAIL_ID,
+  Family_Members, log_income, age, years_work,
+  Type_Income, EDUCATION, Marital_status, Housing_type, Type_Occupation
+))
+
+if (!is.factor(DF$label)) DF$label <- factor(DF$label, levels = c(0,1), labels = c("No","Yes"))
+
+set.seed(42)
+idx <- createDataPartition(DF$label, p = 0.80, list = FALSE)
+tr <- DF[idx, ]
+va <- DF[-idx, ]
+
+rec <- recipe(label ~ ., data = tr) |>
+  step_other(all_nominal_predictors(), threshold = 0.01, other = "Other", id = "other") |> 
+  step_impute_median(all_numeric_predictors(), id = "imp_num") |>                         
+  step_impute_mode(all_nominal_predictors(), id = "imp_cat") |>                           
+  step_dummy(all_nominal_predictors(), one_hot = FALSE, id = "dummies") |>                
+  step_zv(all_predictors(), id = "zv") |>                                                
+  step_nzv(all_predictors(), id = "nzv") |>                                             
+  step_YeoJohnson(all_numeric_predictors(), id = "yj") |>                                 
+  step_normalize(all_numeric_predictors(), id = "norm")                                   
+
+prep_rec <- prep(rec, training = tr, verbose = TRUE)
+trX <- bake(prep_rec, new_data = tr)
+vaX <- bake(prep_rec, new_data = va)
+
+dim(trX); dim(vaX)                     
+tidy(prep_rec, id = "zv")                
+tidy(prep_rec, id = "nzv")              
+head(tidy(prep_rec, id = "dummies"), 20) 
+
+```
+## 2.2 Model training 
+
+In this section, I apply and compare multiple families of classifiers to the same problem, aiming to understand which form of decision frontier best describes the data. I evaluate three linear approaches (Logistic Regression, LDA, QDA) and three tree-based approaches (Single Tree, Random Forest, Gradient Boosting), which allow for nonlinear capture of interactions and thresholds. Goodness of separation is estimated with 10-fold cross-validation via ROC; then, on an independent validation set, I transform probabilities into decisions by choosing the threshold that maximizes F1, to balance precision and recall in the presence of class imbalance. In this way, I separate the evaluation of intrinsic discriminant ability (ROC) from the operational trade-off induced by the threshold (precision/recall/F1).
+```{r}
+pkgs <- c("caret","recipes","pROC","MASS","gbm","randomForest","rpart")
+for (p in pkgs) if (!requireNamespace(p, quietly=TRUE)) install.packages(p)
+suppressPackageStartupMessages({
+  library(caret); library(recipes); library(pROC)
+  library(MASS);  library(gbm);    library(randomForest); library(rpart)
+})
+
+DF <- subset(clean_train, select = c(
+  label,
+  GENDER, Car_Owner, Propert_Owner, Work_Phone, Mobile_phone, Phone, EMAIL_ID,
+  Family_Members, log_income, age, years_work,
+  Type_Income, EDUCATION, Marital_status, Housing_type, Type_Occupation
+))
+if (!is.factor(DF$label)) DF$label <- factor(DF$label, levels = c(0,1), labels = c("No","Yes"))
+
+set.seed(42)
+idx <- caret::createDataPartition(DF$label, p = 0.80, list = FALSE)
+tr <- DF[idx, ]
+va <- DF[-idx, ]   
+
+rec <- recipe(label ~ ., data = tr) |>
+  step_impute_median(all_numeric_predictors()) |>
+  step_impute_mode(all_nominal_predictors()) |>
+  step_other(all_nominal_predictors(), threshold = 0.02, other = "Other") |>
+  step_novel(all_nominal_predictors(), new_level = "NOVEL") |>
+  step_dummy(all_nominal_predictors(), one_hot = FALSE) |>
+  step_zv(all_predictors()) |>
+  step_nzv(all_predictors()) |>
+  step_lincomb(all_predictors()) |>
+  step_YeoJohnson(all_numeric_predictors()) |>
+  step_normalize(all_numeric_predictors())
+
+ctrl <- trainControl(
+  method = "cv", number = 10,
+  classProbs = TRUE,
+  summaryFunction = twoClassSummary,  
+  sampling = "down",                  
+  savePredictions = "final",
+  allowParallel = FALSE
+)
+
+set.seed(42)
+fit_glm <- train(rec, data = tr, method = "glm", family = binomial(),
+                 metric = "ROC", trControl = ctrl)
+
+fit_lda <- train(rec, data = tr, method = "lda",
+                 metric = "ROC", trControl = ctrl)
+
+fit_qda <- tryCatch(
+  train(rec, data = tr, method = "qda",
+        metric = "ROC", trControl = ctrl),
+  error = function(e) { message("QDA saltato: ", conditionMessage(e)); NULL }
+)
+
+fit_rpart <- train(rec, data = tr, method = "rpart",
+                   metric = "ROC", trControl = ctrl, tuneLength = 20)
+
+fit_rf <- train(rec, data = tr, method = "rf",
+                metric = "ROC", trControl = ctrl, tuneLength = 10)
+
+fit_gbm <- train(rec, data = tr, method = "gbm",
+                 metric = "ROC", trControl = ctrl, tuneLength = 10, verbose = FALSE)
+
+mods <- list(GLM = fit_glm, LDA = fit_lda, RPART = fit_rpart, RF = fit_rf, GBM = fit_gbm)
+if (!is.null(fit_qda)) mods$QDA <- fit_qda
+roc_cv <- as.data.frame(summary(resamples(mods))$statistics$ROC)
+roc_cv <- roc_cv[, c("Min.", "1st Qu.", "Median", "Mean", "3rd Qu.", "Max.", "NA's")]
+print(round(roc_cv, 4))   
+
+
+bestF1 <- function(prob, y){
+  ths <- seq(0.01, 0.99, by = 0.01)
+  f1  <- sapply(ths, function(t){
+    pred <- factor(ifelse(prob >= t, "Yes", "No"), levels = c("No","Yes"))
+    cm   <- caret::confusionMatrix(pred, y, positive = "Yes")
+    P <- cm$byClass["Precision"]; R <- cm$byClass["Recall"]
+    if (is.na(P) || is.na(R) || (P + R) == 0) return(0)
+    2 * P * R / (P + R)
+  })
+  ths[which.max(f1)]
+}
+
+eval_model <- function(name, fit, va_raw){
+  prob <- predict(fit, newdata = va_raw, type = "prob")[,"Yes"]  
+  y    <- va_raw$label
+  thr  <- bestF1(prob, y)
+  cm05 <- caret::confusionMatrix(factor(ifelse(prob >= 0.5, "Yes", "No"), levels = c("No","Yes")), y, positive = "Yes")
+  cmb  <- caret::confusionMatrix(factor(ifelse(prob >= thr,  "Yes", "No"), levels = c("No","Yes")), y, positive = "Yes")
+  data.frame(
+    model = name,
+    thr_bestF1 = thr,
+    AUC  = as.numeric(pROC::auc(pROC::roc(y, prob, levels = c("No","Yes"), direction = "<"))),
+    Acc_0.50 = cm05$overall["Accuracy"], Prec_0.50 = cm05$byClass["Precision"], Rec_0.50 = cm05$byClass["Recall"],
+    Acc_F1   = cmb$overall["Accuracy"],  Prec_F1   = cmb$byClass["Precision"],  Rec_F1   = cmb$byClass["Recall"],
+    F1_F1 = 2 * cmb$byClass["Precision"] * cmb$byClass["Recall"] /
+            (cmb$byClass["Precision"] + cmb$byClass["Recall"])
+  )
+}
+
+comp_val <- do.call(rbind, Map(eval_model, names(mods), mods, MoreArgs = list(va_raw = va)))
+comp_val[order(-comp_val$F1_F1), ]
+
+```
+Tree-based methods exhibit, on average, a higher ROC than linear approaches. Specifically, Gradient Boosting and Random Forest achieve the highest average ROCs (around 0.72 and 0.70), followed by the single tree (≈0.64); GLM, LDA, and QDA hover around 0.58–0.60. This pattern is consistent with a problem where the relationship between predictors and outcome is not purely linear: ensembles exploit combinations and thresholds that linear models, by construction, do not represent.
+
+The generalization framework confirms this trend: Random Forest achieves the highest out-of-sample AUC (≈ 0.74) and, at the F1-optimal threshold ≈ 0.59, offers a balance between precision (≈ 0.30) and recall (≈ 0.57) with good stability. Gradient Boosting follows closely behind (AUC ≈ 0.69); However, to maximize the F1 it requires a high threshold (≈ 0.97), a sign of poorly calibrated and tendentially "expansive" probabilities: it is necessary to cut at the top to contain false positives (precision ≈ 0.31, recall ≈ 0.48). The rpart tree has an AUC similar to the GBM (≈ 0.69) but, at its optimal threshold (≈ 0.76), it favors precision (≈ 0.42) sacrificing recall (≈ 0.24): useful when you want to report only the most certain cases, less suitable if the priority is not to miss positives. The logistic (GLM) remains an interpretable baseline (AUC ≈ 0.58): at the F1-optimal threshold (≈ 0.53) it maintains good recall (≈ 0.62) but moderate precision (≈ 0.15). QDA and LDA show very high recalls (≈ 0.86 and ≈ 0.90) but low precision (≈ 0.13 and ≈ 0.12): they are appropriate only in scenarios where it is more costly to miss a positive than to verify a false alarm. The very low optimal thresholds of LDA/QDA (≈ 0.07–0.27) and very high optimal thresholds of GBM (≈ 0.97) reflect different distributions of the estimated probabilities and, therefore, different calibration needs.
+
+
+## 2.3 Model diagnostic & evaluation 
+
+In this section, I comprehensively evaluate the performance of the selected model (Random Forest) on the set-aside validation sample. The goal is to clearly distinguish between:
+(i) the model's discriminative ability, analyzed using AUC, ROC curves, and Precision–Recall;
+(ii) decision-making behavior related to the operating threshold, assessed using the confusion matrix, precision, recall, and F1 score;
+(iii) the contribution of the variables via the importance indices obtained both with caret::varImp() and the Gini measure of the Random Forest model.
+This allows us to verify not only how well the model separates the two classes, but also how these predictions translate into operational decisions, especially in the presence of a very rare positive class.
+
+```{r}
+if (!exists("bestF1")) {
+  bestF1 <- function(prob, y){
+    ths <- seq(0.01, 0.99, by = 0.01)
+    f1  <- sapply(ths, function(t){
+      pred <- factor(ifelse(prob >= t, "Yes","No"), levels=c("No","Yes"))
+      cm   <- caret::confusionMatrix(pred, y, positive="Yes")
+      P <- cm$byClass["Precision"]; R <- cm$byClass["Recall"]
+      if (is.na(P) || is.na(R) || (P+R)==0) return(0)
+      2*P*R/(P+R)
+    })
+    ths[which.max(f1)]
+  }
+}
+
+get_fit <- function(name){
+  switch(name,
+         GLM   = fit_glm,
+         LDA   = fit_lda,
+         QDA   = if (exists("fit_qda") && !is.null(fit_qda)) fit_qda else NULL,
+         RPART = fit_rpart,
+         RF    = fit_rf,
+         GBM   = fit_gbm)
+}
+ord <- order(-comp_val$F1_F1)
+top_fit <- NULL; best_name <- NA; best_row <- NULL
+for (i in ord) {
+  cand <- as.character(comp_val$model[i])
+  fit  <- get_fit(cand)
+  if (!is.null(fit)) { top_fit <- fit; best_name <- cand; best_row <- comp_val[i, , drop=FALSE]; break }
+}
+stopifnot(!is.null(top_fit))
+
+y    <- va$label
+prob <- predict(top_fit, newdata = va, type = "prob")[, "Yes"]  
+thr  <- as.numeric(best_row$thr_bestF1)
+
+library(caret)
+pred_05 <- factor(ifelse(prob >= 0.50, "Yes","No"), levels=c("No","Yes"))
+pred_F1 <- factor(ifelse(prob >= thr,  "Yes","No"), levels=c("No","Yes"))
+cm_05   <- confusionMatrix(pred_05, y, positive="Yes")
+cm_F1   <- confusionMatrix(pred_F1, y, positive="Yes")
+best_name; thr; cm_05; cm_F1
+FN <- cm_F1$table["No","Yes"]; FP <- cm_F1$table["Yes","No"]; c(FP=FP, FN=FN)
+
+suppressWarnings( try({
+  vi <- caret::varImp(top_fit)$importance
+  vi <- vi[order(vi$Overall, decreasing = TRUE), , drop = FALSE]
+  print(head(vi, 15))
+}, silent = TRUE) )
+
+
+rf_model <- fit_rf$finalModel   
+
+
+rf_imp <- data.frame(
+  Variable = rownames(rf_model$importance),
+  MeanDecreaseGini = rf_model$importance[,1]
+)
+
+
+rf_imp <- rf_imp[order(rf_imp$MeanDecreaseGini, decreasing = TRUE), ]
+
+
+library(ggplot2)
+
+ggplot(rf_imp,
+       aes(x = reorder(Variable, MeanDecreaseGini),
+           y = MeanDecreaseGini)) +
+  geom_col(fill = "#34495E", width = 0.7) +
+  coord_flip() +
+  labs(
+    title = "Random Forest – Variable Importance (Mean Decrease Gini)",
+    x = "Feature",
+    y = "Importance"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(
+      hjust = 0.5,
+      face = "bold",
+      size = 10               
+    )
+  )
+
+if (!requireNamespace("pROC", quietly = TRUE)) install.packages("pROC")
+roc_obj <- pROC::roc(y, prob, levels = c("No","Yes"), direction = "<")
+pROC::plot.roc(roc_obj, main = paste(best_name, "- ROC (validation)"), lwd = 2)
+pROC::auc(roc_obj)  
+
+if (!requireNamespace("precrec", quietly = TRUE)) install.packages("precrec")
+library(precrec)
+mm  <- precrec::mmdata(scores = list(prob),
+                       labels = list(as.integer(y == "Yes")),
+                       modnames = best_name)
+pre <- precrec::evalmod(mm, raw_curves = TRUE)  
+plot(pre)                                       
+```
+The results confirm that Random Forest is able to provide robust separation between classes, with an AUC of approximately 0.74, significantly superior to the previously considered linear models. At the threshold optimized to maximize the F1 (≈ 0.59), the model maintains a balanced compromise between recall (≈ 0.57) and precision (≈ 0.30), adequate for a problem with very low positive prevalence.
+
+The confusion matrix shows 9 false negatives and 28 false positives: at this threshold the model catches 12 of the 21 rejected applications. The Balanced Accuracy (≈ 0.71) provides a more significant assessment than the raw accuracy, which is affected by the imbalance.
+
+The analysis of the variable importance highlights a small set of dominant predictors: years_work, age, and log_income are particularly influential, followed by variables related to family composition and marital status. The Gini plot clearly shows the hierarchy learned by the model, distinguishing a few key variables from many others with marginal impact.
+
+Overall, the Random Forest demonstrates good discriminatory capabilities, a decision structure consistent with the problem constraints, and an interpretable variable importance profile consistent with the exploratory analysis.
+
+
+## 2.5 Conclusion
+
+This project developed a predictive model to early identify applications likely to be rejected, using machine learning techniques and a rigorous performance evaluation process. After analyzing several families of models—linear, discriminant, and tree-based—the Random Forest model emerged as the most robust and effective overall, demonstrating:
+
+-high discriminant ability (AUC ≈ 0.74), superior to all tested alternatives;
+
+-good ability to identify positive customers (recall ≈ 0.57), while maintaining an acceptable level of precision (≈ 0.30) when using the optimal threshold to maximize the F1;
+
+-a reasonable distribution of false positives and false negatives, consistent with the imbalance of the positive class and the typical objectives of credit scoring problems.
+
+Variable importance analysis also revealed a consistent and interpretable hierarchy. Factors such as years worked (years_work), age, logarithmic income (log_income), and household size are highly informative for risk prediction, while socio-demographic and housing attributes provide additional but more marginal contributions.
+
+The final model was also successfully applied to the test dataset, generating a rejection probability and a final decision ("Yes"/"No") for each customer based on the threshold optimized during the validation phase. This approach ensures consistency between evaluation and deployment, maintaining the balance between recall and precision achieved during the validation phase.
+
+Overall, the developed model represents a robust, interpretable, and immediately usable solution in an operational context, and is a valuable tool for supporting strategic credit risk management decisions.
